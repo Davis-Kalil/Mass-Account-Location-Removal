@@ -1,0 +1,1230 @@
+{
+  "name": "Junk Dunk Style Location Editor (Polished)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Removing Locations",
+        "height": 512,
+        "width": 3328,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -2528,
+        -672
+      ],
+      "typeVersion": 1,
+      "id": "REDACTED",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "## Adding Locations\n",
+        "height": 464,
+        "width": 3328
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -2528,
+        -160
+      ],
+      "typeVersion": 1,
+      "id": "REDACTED",
+      "name": "Adding Locations"
+    },
+    {
+      "parameters": {
+        "content": "## Filter to Just the low bal/paused accounts that are also the only ones in their location",
+        "height": 512,
+        "width": 1536,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -4064,
+        -464
+      ],
+      "id": "REDACTED",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "documentId": "REDACTED",
+        "sheetName": {
+          "__rl": true,
+          "value": 854451289,
+          "mode": "list",
+          "cachedResultName": "REDACTED",
+          "cachedResultUrl": "REDACTED"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -3344,
+        -304
+      ],
+      "id": "REDACTED",
+      "name": "Get row(s) in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REDACTED",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const itemsIn = $input.all().map(i => i.json || {});\n\n// ---------- helpers ----------\nconst STATE_ABBR = {\n  \"alabama\":\"AL\",\"alaska\":\"AK\",\"arizona\":\"AZ\",\"arkansas\":\"AR\",\"california\":\"CA\",\"colorado\":\"CO\",\n  \"connecticut\":\"CT\",\"delaware\":\"DE\",\"district of columbia\":\"DC\",\"florida\":\"FL\",\"georgia\":\"GA\",\n  \"hawaii\":\"HI\",\"idaho\":\"ID\",\"illinois\":\"IL\",\"indiana\":\"IN\",\"iowa\":\"IA\",\"kansas\":\"KS\",\"kentucky\":\"KY\",\n  \"louisiana\":\"LA\",\"maine\":\"ME\",\"maryland\":\"MD\",\"massachusetts\":\"MA\",\"michigan\":\"MI\",\"minnesota\":\"MN\",\n  \"mississippi\":\"MS\",\"missouri\":\"MO\",\"montana\":\"MT\",\"nebraska\":\"NE\",\"nevada\":\"NV\",\"new hampshire\":\"NH\",\n  \"new jersey\":\"NJ\",\"new mexico\":\"NM\",\"new york\":\"NY\",\"north carolina\":\"NC\",\"north dakota\":\"ND\",\n  \"ohio\":\"OH\",\"oklahoma\":\"OK\",\"oregon\":\"OR\",\"pennsylvania\":\"PA\",\"rhode island\":\"RI\",\"south carolina\":\"SC\",\n  \"south dakota\":\"SD\",\"tennessee\":\"TN\",\"texas\":\"TX\",\"utah\":\"UT\",\"vermont\":\"VT\",\"virginia\":\"VA\",\n  \"washington\":\"WA\",\"west virginia\":\"WV\",\"wisconsin\":\"WI\",\"wyoming\":\"WY\"\n};\n\nconst norm = (s) => String(s ?? '')\n  .toLowerCase()\n  .normalize('NFKD')\n  .replace(/[^\\p{L}\\p{N}\\s]/gu, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim();\n\nfunction stateToAbbr(s) {\n  if (!s) return '';\n  const t = norm(s);\n  if (t.length === 2) return t.toUpperCase();\n  return (STATE_ABBR[t] || '').toUpperCase();\n}\nconst toCityWithAbbr = (city, province) => {\n  const c = String(city || '').trim();\n  const abbr = stateToAbbr(province || '');\n  return abbr ? `${c} (${abbr})` : c;\n};\n\n// Build city candidates from the business row (array OR string OR address)\nfunction buildCityCandidates(b) {\n  const out = [];\n\n  if (Array.isArray(b.cities)) {\n    for (const c of b.cities) {\n      if (!c) continue;\n      const loc = String(c.LocationName || '').trim();\n      if (loc) {\n        const parts = loc.split(',').map(s => s.trim());\n        if (parts.length >= 2) out.push({ city: parts[0], province: parts[1] });\n      }\n      const cc = String(c.City || '').trim();\n      const pr = String(c.Province || '').trim();\n      if (cc && pr) out.push({ city: cc, province: pr });\n    }\n  }\n\n  if (typeof b.cities === 'string' && b.cities.trim()) {\n    const chunks = b.cities.split(/[;|]/).map(s => s.trim()).filter(Boolean);\n    for (const chunk of (chunks.length ? chunks : [b.cities])) {\n      const parts = chunk.split(',').map(s => s.trim());\n      if (parts.length >= 2) out.push({ city: parts[0], province: parts[1] });\n    }\n  }\n\n  const addr = String(b.address || '').trim();\n  if (addr) {\n    const parts = addr.split(',').map(s => s.trim());\n    if (parts.length >= 2) out.push({ city: parts[0], province: parts[1] });\n  }\n\n  const seen = new Set();\n  return out.filter(c => {\n    const key = `${norm(c.city)}||${stateToAbbr(c.province)}`;\n    if (seen.has(key)) return false;\n    seen.add(key);\n    return true;\n  });\n}\n\n// ---------- partition ----------\nconst matrixRows = [];\nconst businessRows = [];\nfor (const row of itemsIn) {\n  if (row && Number.isFinite(Number(row.row_number))) matrixRows.push(row);\n  else if (row && (row.createdDate || row.lpKey || row.serviceName || row.cities)) businessRows.push(row);\n}\n\nconst matrixKeys = matrixRows.length ? Object.keys(matrixRows[0]) : [];\n\n// Detect a generic Tier column by scanning values (handles headers like \"col_2\")\nfunction REDACTED_TOKEN() {\n  const pat = /^tier\\s*\\d+/i;\n  let best = null;\n  let bestScore = -1;\n\n  for (const k of matrixKeys) {\n    if (!k) continue;\n    const kNorm = norm(k);\n    // Skip obvious non-tier meta columns\n    if (kNorm.includes('campaign') || kNorm.includes('account')) continue;\n\n    let total = 0;\n    let tierish = 0;\n    for (const r of matrixRows) {\n      const v = (r[k] ?? '').toString().trim();\n      if (!v) continue;\n      total++;\n      if (pat.test(v)) tierish++;\n    }\n    if (total === 0) continue;\n\n    const score = tierish / total;\n    // Heuristic: must be majority \"Tier X\" values, and beat previous best\n    if (tierish >= 5 && score > 0.5 && score > bestScore) {\n      best = k;\n      bestScore = score;\n    }\n  }\n  return best; // could be null\n}\n\nfunction serviceToken(svc) {\n  const t = norm(svc || '');\n  if (!t) return '';\n  const words = t.split(' ').filter(Boolean);\n  const tail2 = words.slice(-2).join(' ');\n  const tail1 = words.slice(-1).join(' ');\n  return tail2 || tail1 || t;\n}\n\nfunction REDACTED_TOKEN(token) {\n  const tokenRe = new RegExp(`\\\\b${token.replace(/[-/\\\\^$*+?.()|[\\]{}]/g, '\\\\$&')}\\\\b`, 'i');\n  let cityCol = null;\n  const meta = { Tier: null, Campaign: null, Account: null };\n\n  for (const k of matrixKeys) {\n    if (!k) continue;\n    const kNorm = norm(k);\n    if (!tokenRe.test(kNorm)) continue;\n\n    // City list column\n    if (!cityCol) {\n      const hasStrings = matrixRows.some(r => typeof r[k] === 'string' && r[k].trim() !== '');\n      if (hasStrings) cityCol = k;\n    }\n    // Prefer explicit service-scoped Tier/Campaign/Account\n    if (kNorm.includes('tier') && !meta.Tier) meta.Tier = k;\n    if (kNorm.includes('campaign') && !meta.Campaign) meta.Campaign = k;\n    if (kNorm.includes('account') && !meta.Account) meta.Account = k;\n  }\n\n  // If no explicit Tier column found (e.g., generic \"col_2\"), detect it by values\n  if (!meta.Tier) {\n    const genericTier = REDACTED_TOKEN();\n    if (genericTier) meta.Tier = genericTier;\n  }\n\n  return { cityCol, meta };\n}\n\nconst serviceCache = new Map();\nfunction REDACTED_TOKEN(token) {\n  if (serviceCache.has(token)) return serviceCache.get(token);\n  const { cityCol } = REDACTED_TOKEN(token);\n  const map = new Map();\n  if (cityCol) {\n    for (const r of matrixRows) {\n      const v = (r[cityCol] || '').toString().trim();\n      if (v) map.set(norm(v), r);\n    }\n  }\n  const result = { cityCol, map };\n  serviceCache.set(token, result);\n  return result;\n}\n\n// Helper: find Tier3 campaign/account from the same service columns\nfunction REDACTED_TOKEN(token) {\n  const { meta, cityCol } = REDACTED_TOKEN(token);\n  if (!cityCol) return { campaign: null, account: null };\n  const tierCol = meta.Tier;\n  const campaignCol = meta.Campaign;\n  const accountCol = meta.Account;\n\n  if (tierCol) {\n    const tier3Row = matrixRows.find(r => {\n      const val = (r[tierCol] || '').toString().trim().toLowerCase();\n      return val === 'tier 3' || val === 'tier3';\n    });\n    if (tier3Row) {\n      return {\n        campaign: campaignCol ? tier3Row[campaignCol] ?? null : null,\n        account: accountCol ? tier3Row[accountCol] ?? null : null\n      };\n    }\n  }\n\n  // fallback: last non-empty campaign/account in this service block\n  const lastWithIDs = [...matrixRows].reverse().find(r =>\n    (campaignCol && r[campaignCol]) && (accountCol && r[accountCol])\n  );\n  return {\n    campaign: lastWithIDs ? lastWithIDs[campaignCol] : null,\n    account: lastWithIDs ? lastWithIDs[accountCol] : null\n  };\n}\n\nconst out = [];\n\nfor (const b of businessRows) {\n  const svcName = b.serviceName || b.businessService || b.service || 'Junk Removal';\n  const token = serviceToken(svcName) || 'junk removal';\n  const { cityCol, map } = REDACTED_TOKEN(token);\n\n  const base = {\n    // businessId removed as requested\n    createdDate: b.createdDate ?? null,\n    lpKey: b.lpKey ?? null,\n    address: b.address ?? null,\n    addressSub: b.addressSub ?? null,\n    cities: b.cities ?? null,\n    serviceName: svcName,\n    onboardingStatus: b.onboardingStatus ?? null,\n    balance: b.balance ?? b.Balance ?? null,\n    metaAdsState: b.metaAdsState ?? null,\n    googleAdsState: b.googleAdsState ?? null,\n    radiusMiles: b.radiusMiles ?? null,\n    isFacebookActive: b.isFacebookActive ?? null,\n    isGoogleActive: b.isGoogleActive ?? null\n  };\n\n  // no matching service columns\n  if (!cityCol || !map.size) {\n    const fallback = REDACTED_TOKEN(token);\n    out.push({\n      json: {\n        ...base,\n        _noMatch: true,\n        _noMatchReason: `No matrix columns contain \"${token}\"`,\n        Tier: 'Tier 3',\n        Campaign: fallback.campaign,\n        Account: fallback.account\n      }\n    });\n    continue;\n  }\n\n  const candidates = buildCityCandidates(b);\n  let matchedRow = null;\n  let usedCandidate = null;\n\n  for (const cand of candidates) {\n    const desired = toCityWithAbbr(cand.city, cand.province);\n    matchedRow = map.get(norm(desired));\n    if (matchedRow) { usedCandidate = cand; break; }\n\n    const desiredCityOnly = norm(String(cand.city || ''));\n    for (const [k, r] of map.entries()) {\n      const matrixCityOnly = norm(String(r[cityCol] || '').split('(')[0]);\n      if (matrixCityOnly === desiredCityOnly) {\n        matchedRow = r;\n        usedCandidate = cand;\n        break;\n      }\n    }\n    if (matchedRow) break;\n  }\n\n  // City exists elsewhere in matrix but not under this service\n  if (!matchedRow && matrixRows.some(r =>\n    Object.values(r).some(v => typeof v === 'string' && norm(v) === norm(candidates[0]?.city))\n  )) {\n    const first = candidates[0] || {};\n    const desired = toCityWithAbbr(first.city, first.province);\n    const fallback = REDACTED_TOKEN(token);\n    out.push({\n      json: {\n        ...base,\n        REDACTED_TOKEN: desired || null,\n        _noMatch: true,\n        _noMatchReason: `City found in matrix but not under \"${token}\"`,\n        Tier: 'Tier 3',\n        Campaign: fallback.campaign,\n        Account: fallback.account\n      }\n    });\n    continue;\n  }\n\n  // City not found anywhere\n  if (!matchedRow) {\n    const first = candidates[0] || {};\n    const desired = toCityWithAbbr(first.city, first.province);\n    const fallback = REDACTED_TOKEN(token);\n    out.push({\n      json: {\n        ...base,\n        REDACTED_TOKEN: desired || null,\n        _noMatch: true,\n        _noMatchReason: `No row matched any of the business cities for \"${token}\"`,\n        Tier: 'Tier 3',\n        Campaign: fallback.campaign,\n        Account: fallback.account\n      }\n    });\n    continue;\n  }\n\n  // normal match\n  const { meta } = REDACTED_TOKEN(token);\n  const Tier = meta.Tier ? (matchedRow[meta.Tier] ?? null) : null; // <-- always pass Tier (works with generic \"col_2\")\n  const Campaign = meta.Campaign ? matchedRow[meta.Campaign] ?? null : null;\n  const Account = meta.Account ? matchedRow[meta.Account] ?? null : null;\n\n  out.push({\n    json: {\n      ...base,\n      REDACTED_TOKEN: toCityWithAbbr(usedCandidate?.city, usedCandidate?.province),\n      matchedRowNumber: matchedRow.row_number ?? null,\n      serviceLocation: matchedRow[cityCol] ?? null,\n      Tier,          // <-- included in all matched outputs\n      Campaign,\n      Account,\n      _noMatch: false\n    }\n  });\n}\n\nreturn out.length ? out : [{ json: { note: 'No output produced.' } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2896,
+        -208
+      ],
+      "id": "REDACTED",
+      "name": "Service–City Matrix Merger"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -1392,
+        -48
+      ],
+      "id": "REDACTED",
+      "name": "Null + Location Merger T"
+    },
+    {
+      "parameters": {
+        "jsCode": "const grouped = {};\n\nfor (const item of items) {\n  const campaignId = item.json.campaignId;\n  const location = item.json.results?.[0]?.geoTargetConstant?.canonicalName;\n\n  if (!grouped[campaignId]) {\n    grouped[campaignId] = {\n      campaignId,\n      customerId: item.json.customerId,\n      locations: []\n    };\n  }\n\n  if (location) {\n    grouped[campaignId].locations.push(location);\n  }\n}\n\nreturn Object.values(grouped).map(group => ({ json: group }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1168,
+        -48
+      ],
+      "id": "REDACTED",
+      "name": "Canonical Name Locations T"
+    },
+    {
+      "parameters": {
+        "url": "REDACTED_EXECUTE_API_ENDPOINT",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "lpKey",
+              "value": "={{ $json.lpKeys }}"
+            },
+            {
+              "name": "token",
+              "value": "REDACTED_TOKEN"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -3568,
+        -112
+      ],
+      "id": "REDACTED",
+      "name": "Marketing CRM Puller",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -3120,
+        -208
+      ],
+      "id": "REDACTED",
+      "name": "Merge (Append)"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -4016,
+        -208
+      ],
+      "id": "REDACTED",
+      "name": "Manual Trigger"
+    },
+    {
+      "parameters": {
+        "documentId": "REDACTED",
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "REDACTED",
+          "cachedResultUrl": "REDACTED"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -3792,
+        -112
+      ],
+      "id": "REDACTED",
+      "name": "Google Sheets • Read [LP Key list]",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REDACTED",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -960,
+        -544
+      ],
+      "id": "REDACTED",
+      "name": "Null + Locations"
+    },
+    {
+      "parameters": {
+        "jsCode": "const grouped = {};\n\nfor (const item of items) {\n  const j = item.json || {};\n  const campaignId = j.campaignId;\n  const customerId = j.customerId;\n  const geoId = String(j.geoId || '');\n  const gc = j.results && j.results[0] && j.results[0].geoTargetConstant;\n\n  if (!grouped[campaignId]) {\n    grouped[campaignId] = {\n      campaignId,\n      customerId,\n      // detailed objects (deduped by geoId)\n      locations: [],\n      // proximity placeholders (no GAQL details)\n      proximities: [],\n      // for quick lookups / dedupe\n      _seenGeoIds: new Set(),\n    };\n  }\n\n  const group = grouped[campaignId];\n\n  // If we have a GAQL result (non-proximity), capture full detail\n  if (gc && geoId && geoId !== 'REDACTED_NUMERIC_ID') {\n    if (!group._seenGeoIds.has(geoId)) {\n      group.locations.push({\n        geoId,\n        resourceName: gc.resourceName || null,\n        name: gc.name || null,\n        canonicalName: gc.canonicalName || null,\n        countryCode: gc.countryCode || null,\n        targetType: gc.targetType || null,\n      });\n      group._seenGeoIds.add(geoId);\n    }\n  } else {\n    // No GAQL result -> likely a PROXIMITY placeholder (REDACTED_NUMERIC_ID)\n    if (geoId === 'REDACTED_NUMERIC_ID') {\n      group.proximities.push({\n        geoId: 'REDACTED_NUMERIC_ID',         // marker for radii\n        // keep linkage\n        campaignId,\n        customerId,\n        // GAQL fields unavailable for proximity\n      });\n      // don't add to seen set; it's a generic placeholder\n    }\n  }\n}\n\n// Finalize output objects\nconst out = Object.values(grouped).map(group => {\n  // Back-compat: simple list of names (canonical if present)\n  const locationNames = group.locations\n    .map(l => l.canonicalName || l.name)\n    .filter(Boolean);\n\n  // Clean internal helpers\n  const { _seenGeoIds, ...clean } = group;\n\n  return {\n    json: {\n      ...clean,\n      locationNames,                // e.g., [\"New York, NY,United States\", ...]\n      proximityCount: clean.proximities.length\n    }\n  };\n});\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -736,
+        -544
+      ],
+      "id": "REDACTED",
+      "name": "Canonicalize Location Names"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * n8n Code node – builds UI-like rows from your CRM response.\n * - \"cities\" now uses the first cities[i].LocationName (fallback to prior logic)\n * - lpKey comes per-row from $items(\"Google Sheets • Read [LP Key list]\")[i].json['lpKeys']\n */\n\n// ---------- helpers ----------\nfunction formatMoney(n) {\n  const val = Number(n || 0);\n  return val.toLocaleString(\"en-US\", { style: \"currency\", currency: \"USD\" });\n}\nfunction formatCreatedDate(iso) {\n  try {\n    const d = new Date(iso);\n    const date = d.toLocaleDateString(\"en-US\", { year: \"numeric\", month: \"long\", day: \"numeric\" });\n    const time = d.toLocaleTimeString(\"en-US\", { hour: \"numeric\", minute: \"2-digit\" });\n    return `${date} at ${time}`;\n  } catch { return iso || \"\"; }\n}\nfunction firstLocationName(cities) {\n  if (!Array.isArray(cities) || !cities.length) return \"\";\n  for (const c of cities) {\n    const ln = (c && c.LocationName != null) ? String(c.LocationName).trim() : \"\";\n    if (ln) return ln;\n  }\n  return \"\";\n}\nfunction REDACTED_TOKEN(cities) {\n  if (!Array.isArray(cities) || !cities.length) return \"\";\n  const c = cities[0] || {};\n  const fallback = [c.City, c.Province].filter(Boolean).join(\", \");\n  return String(fallback || \"\").trim();\n}\nfunction firstOnboardingId(cities) {\n  if (!Array.isArray(cities) || !cities.length) return null;\n  return cities[0].REDACTED_TOKEN ?? null;\n}\nfunction REDACTED_TOKEN(biz) {\n  if (!biz) return \"In Progress\";\n  if ((biz.balance || 0) > 0) return \"Completed\";\n  if (biz.isFacebookActive || biz.isGoogleActive) return \"Completed\";\n  return \"In Progress\";\n}\n\n// ---------- pull lpKeys aligned by index ----------\nlet lpKeys = [];\ntry {\n  lpKeys = ($items(\"Google Sheets • Read [LP Key list]\") || []).map(it => {\n    const j = it?.json || {};\n    const v = j[\"lpKeys\"] ?? \"\";\n    return String(v ?? \"\").trim();\n  });\n} catch { lpKeys = []; }\n\n// ---------- autodetect the source array ----------\nlet srcArr = null;\nif (Array.isArray(items?.[0]?.json)) {\n  srcArr = items[0].json;\n} else if (Array.isArray(items?.[0]?.json?.payload)) {\n  srcArr = items[0].json.payload;\n} else if (items.length > 1 && items.every(i => typeof i.json === \"object\")) {\n  srcArr = items.map(i => i.json);\n} else if (typeof items?.[0]?.json === \"object\") {\n  srcArr = [items[0].json];\n}\nif (!Array.isArray(srcArr)) {\n  throw new Error(\"Could not find an array in the incoming data. Tried json, json.payload, and multiple items.\");\n}\n\n// ---------- transform ----------\nconst out = [];\nfor (let i = 0; i < srcArr.length; i++) {\n  const envelope = srcArr[i];\n  const business = envelope?.business ?? envelope;\n  if (!business || typeof business !== \"object\") continue;\n\n  const lpKey = lpKeys[i] ?? \"\"; // per-row lpKey\n\n  // cities: prefer first LocationName; fallback to previous approach\n  const citiesValue =\n    firstLocationName(business.cities) ||\n    business.address ||\n    REDACTED_TOKEN(business.cities) ||\n    \"\";\n\n  out.push({\n    json: {\n      createdDate: formatCreatedDate(business.createdDate),\n      lpKey, // <- unique per row\n      address: business.address || \"\",\n      addressSub: business.radius != null ? `Radius: ${business.radius} mi` : \"\",\n      cities: citiesValue,\n      serviceName: business.service || \"\",\n      onboardingStatus: REDACTED_TOKEN(business),\n      balance: formatMoney(business.balance),\n      metaAdsState: business.isFacebookActive ? \"Active\" : \"Paused\",\n      googleAdsState: business.isGoogleActive ? \"Active\" : \"Paused\",\n      moreRef: firstOnboardingId(business.cities),\n      // passthroughs\n      radiusMiles: business.radius ?? null,\n      isFacebookActive: !!business.isFacebookActive,\n      isGoogleActive: !!business.isGoogleActive,\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3344,
+        -112
+      ],
+      "id": "REDACTED",
+      "name": "Filter Active Businesses"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "REDACTED",
+              "leftValue": "={{ $json.note }}",
+              "rightValue": "No proximity match found for any Dollar Value and Paused Filter city.\t",
+              "operator": {
+                "type": "string",
+                "operation": "notContains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -64,
+        -448
+      ],
+      "id": "REDACTED",
+      "name": "IF • note notContains “No proximity match found…”"
+    },
+    {
+      "parameters": {
+        "jsCode": "// --- PURPOSE ---------------------------------------------------------------\n// Keep only rows that meet all of these conditions:\n// 1. Have both Account and Campaign values (non-empty)\n// 2. Have a balance greater than $50\n// 3. NOT both metaAdsState and googleAdsState equal to \"Paused\"\n// Works for both single-array and multi-item inputs.\n// ---------------------------------------------------------------------------\n\nconst items = $input.all();\n\n// --- Helpers ---------------------------------------------------------------\nconst hasValue = v => v !== undefined && v !== null && String(v).trim() !== '';\n\nconst parseBalance = (v) => {\n  if (typeof v === 'number') return v;\n  if (v == null) return NaN;\n  const n = Number(String(v).replace(/[^0-9.-]/g, '')); // strip $, commas, spaces\n  return Number.isFinite(n) ? n : NaN;\n};\n\n// --- Core logic ------------------------------------------------------------\nfunction shouldKeep(row) {\n  // ✅ Rule 1: Must have Account and Campaign\n  const hasIDs = hasValue(row.Account) && hasValue(row.Campaign);\n\n  // ✅ Rule 2: Must have balance > 50\n  const balance = parseBalance(row.balance);\n  const balanceOK = Number.isFinite(balance) && balance > 50;\n\n  // ✅ Rule 3: Filter out if BOTH metaAdsState and googleAdsState are \"Paused\"\n  const metaState = (row.metaAdsState || \"\").toLowerCase();\n  const googleState = (row.googleAdsState || \"\").toLowerCase();\n  const bothPaused = metaState === \"paused\" && googleState === \"paused\";\n  const activeOK = !bothPaused;\n\n  return hasIDs && balanceOK && activeOK;\n}\n\n// --- Main execution --------------------------------------------------------\n\n// Case: single item containing an array of rows\nif (items.length === 1 && Array.isArray(items[0].json)) {\n  return items[0].json\n    .filter(shouldKeep)\n    .map(r => ({ json: r }));\n}\n\n// Case: normal one-item-per-row input\nreturn items\n  .map(it => it.json || {})\n  .filter(shouldKeep)\n  .map(r => ({ json: r }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2448,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Account Filter Add"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=REDACTED_GOOGLEADS_ENDPOINT $json.Account }}/googleAds:search",
+        "authentication": "REDACTED_TOKEN",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "developer-token",
+              "value": "REDACTED_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "login-customer-id",
+              "value": "REDACTED_NUMERIC_ID"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"query\":\"SELECT campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.status, campaign_criterion.negative, campaign.id, customer.id, campaign_criterion.display_name, campaign_criterion.location.geo_target_constant, campaign_criterion.proximity.radius, campaign_criterion.proximity.radius_units, campaign_criterion.proximity.geo_point.latitude_in_micro_degrees, campaign_criterion.proximity.geo_point.longitude_in_micro_degrees, campaign_criterion.proximity.address.street_address, campaign_criterion.proximity.address.city_name, campaign_criterion.proximity.address.province_code, campaign_criterion.proximity.address.postal_code, campaign_criterion.proximity.address.country_code FROM campaign_criterion WHERE campaign.id = {{ $json.Campaign }} AND campaign_criterion.type IN (LOCATION, PROXIMITY)\"}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1856,
+        -448
+      ],
+      "id": "REDACTED",
+      "name": "Location Puller Remove",
+      "credentials": {
+        "googleAdsOAuth2Api": {
+          "id": "REDACTED",
+          "name": "Google Ads account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=REDACTED_GOOGLEADS_ENDPOINT $json.Account }}/googleAds:search",
+        "authentication": "REDACTED_TOKEN",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "developer-token",
+              "value": "REDACTED_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "login-customer-id",
+              "value": "REDACTED_NUMERIC_ID"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"query\":\"SELECT campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.status, campaign_criterion.negative, campaign.id, customer.id, campaign_criterion.display_name, campaign_criterion.location.geo_target_constant, campaign_criterion.proximity.radius, campaign_criterion.proximity.radius_units, campaign_criterion.proximity.geo_point.latitude_in_micro_degrees, campaign_criterion.proximity.geo_point.longitude_in_micro_degrees, campaign_criterion.proximity.address.street_address, campaign_criterion.proximity.address.city_name, campaign_criterion.proximity.address.province_code, campaign_criterion.proximity.address.postal_code, campaign_criterion.proximity.address.country_code FROM campaign_criterion WHERE campaign.id = {{ $json.Campaign }} AND campaign_criterion.type IN (LOCATION, PROXIMITY)\"}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2256,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Location Puller Add",
+      "credentials": {
+        "googleAdsOAuth2Api": {
+          "id": "REDACTED",
+          "name": "Google Ads account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const grouped = {};\n\nfor (const item of items) {\n  const results = item.json.results || [];\n\n  // --- optional: deduplicate raw results before processing (by resourceName) ---\n  const seenResources = new Set();\n  const uniqueResults = results.filter(r => {\n    const resName = r?.campaignCriterion?.resourceName;\n    if (!resName) return true; // keep if missing\n    if (seenResources.has(resName)) return false;\n    seenResources.add(resName);\n    return true;\n  });\n\n  for (const res of uniqueResults) {\n    const customerId = res.customer?.id;\n    const campaignId = res.campaign?.id;\n    const criterion = res.campaignCriterion || {};\n    const type = criterion.type;\n\n    if (!customerId || !campaignId || !type) continue;\n    if (type !== 'LOCATION' && type !== 'PROXIMITY') continue;\n\n    const key = `${customerId}_${campaignId}`;\n    if (!grouped[key]) {\n      grouped[key] = {\n        customerId,\n        campaignId,\n        criteria: []\n      };\n    }\n\n    // Build base object\n    const base = {\n      type,\n      resourceName: criterion.resourceName || null,\n      status: criterion.status ?? null,\n      negative: criterion.negative ?? null,\n    };\n\n    // Build detail object depending on type\n    let detail;\n    if (type === 'LOCATION') {\n      detail = {\n        ...base,\n        displayName: criterion.displayName ?? null,\n        geoTargetConstant: criterion.location?.geoTargetConstant ?? null\n      };\n    } else if (type === 'PROXIMITY') {\n      detail = {\n        ...base,\n        radius: criterion.proximity?.radius ?? null,\n        radiusUnits: criterion.proximity?.radiusUnits ?? null,\n        REDACTED_TOKEN: criterion.proximity?.geoPoint?.REDACTED_TOKEN ?? null,\n        REDACTED_TOKEN: criterion.proximity?.geoPoint?.REDACTED_TOKEN ?? null,\n        address: {\n          streetAddress: criterion.proximity?.address?.streetAddress ?? null,\n        }\n      };\n    }\n\n    // --- deduplication inside grouped criteria ---\n    const critKey = JSON.stringify({\n      type: detail.type,\n      radius: detail.radius,\n      streetAddress: detail.address?.streetAddress,\n      displayName: detail.displayName,\n      geoTargetConstant: detail.geoTargetConstant\n    });\n\n    const existingKeys = grouped[key]._seen || new Set();\n    if (!existingKeys.has(critKey)) {\n      grouped[key].criteria.push(detail);\n      existingKeys.add(critKey);\n      grouped[key]._seen = existingKeys;\n    }\n  }\n}\n\n// Clean internal markers before output\nfor (const key in grouped) {\n  delete grouped[key]._seen;\n}\n\n// Return in n8n format\nreturn Object.values(grouped).map(group => ({ json: group }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2064,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Extract Location Variables Add"
+    },
+    {
+      "parameters": {
+        "jsCode": "const grouped = {};\n\nfor (const item of items) {\n  const results = item.json.results || [];\n\n  // --- optional: deduplicate raw results before processing (by resourceName) ---\n  const seenResources = new Set();\n  const uniqueResults = results.filter(r => {\n    const resName = r?.campaignCriterion?.resourceName;\n    if (!resName) return true; // keep if missing\n    if (seenResources.has(resName)) return false;\n    seenResources.add(resName);\n    return true;\n  });\n\n  for (const res of uniqueResults) {\n    const customerId = res.customer?.id;\n    const campaignId = res.campaign?.id;\n    const criterion = res.campaignCriterion || {};\n    const type = criterion.type;\n\n    if (!customerId || !campaignId || !type) continue;\n    if (type !== 'LOCATION' && type !== 'PROXIMITY') continue;\n\n    const key = `${customerId}_${campaignId}`;\n    if (!grouped[key]) {\n      grouped[key] = {\n        customerId,\n        campaignId,\n        criteria: []\n      };\n    }\n\n    // Build base object\n    const base = {\n      type,\n      resourceName: criterion.resourceName || null,\n      status: criterion.status ?? null,\n      negative: criterion.negative ?? null,\n    };\n\n    // Build detail object depending on type\n    let detail;\n    if (type === 'LOCATION') {\n      detail = {\n        ...base,\n        displayName: criterion.displayName ?? null,\n        geoTargetConstant: criterion.location?.geoTargetConstant ?? null\n      };\n    } else if (type === 'PROXIMITY') {\n      detail = {\n        ...base,\n        radius: criterion.proximity?.radius ?? null,\n        radiusUnits: criterion.proximity?.radiusUnits ?? null,\n        REDACTED_TOKEN: criterion.proximity?.geoPoint?.REDACTED_TOKEN ?? null,\n        REDACTED_TOKEN: criterion.proximity?.geoPoint?.REDACTED_TOKEN ?? null,\n        address: {\n          streetAddress: criterion.proximity?.address?.streetAddress ?? null,\n        }\n      };\n    }\n\n    // --- deduplication inside grouped criteria ---\n    const critKey = JSON.stringify({\n      type: detail.type,\n      radius: detail.radius,\n      streetAddress: detail.address?.streetAddress,\n      displayName: detail.displayName,\n      geoTargetConstant: detail.geoTargetConstant\n    });\n\n    const existingKeys = grouped[key]._seen || new Set();\n    if (!existingKeys.has(critKey)) {\n      grouped[key].criteria.push(detail);\n      existingKeys.add(critKey);\n      grouped[key]._seen = existingKeys;\n    }\n  }\n}\n\n// Clean internal markers before output\nfor (const key in grouped) {\n  delete grouped[key]._seen;\n}\n\n// Return in n8n format\nreturn Object.values(grouped).map(group => ({ json: group }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1632,
+        -448
+      ],
+      "id": "REDACTED",
+      "name": "Extract Location Variables Remove"
+    },
+    {
+      "parameters": {
+        "jsCode": "const output = [];\nconst FAKE_RADIUS_ID = 'REDACTED_NUMERIC_ID';\n\nfor (const item of items) {\n  const criteria = item.json.criteria || [];\n  const customerId = item.json.customerId;\n  const campaignId = item.json.campaignId;\n\n  for (const c of criteria) {\n    if (c.type === 'LOCATION' && c.geoTargetConstant) {\n      const id = c.geoTargetConstant.split('/')[1];\n      output.push({\n        json: {\n          geoId: id,\n          customerId,\n          campaignId\n        }\n      });\n    } else if (c.type === 'PROXIMITY') {\n      output.push({\n        json: {\n          geoId: FAKE_RADIUS_ID,\n          customerId,\n          campaignId\n        }\n      });\n    }\n  }\n}\n\nreturn output;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1840,
+        -48
+      ],
+      "id": "REDACTED",
+      "name": "Grouped Campaigns Add"
+    },
+    {
+      "parameters": {
+        "jsCode": "const output = [];\nconst FAKE_RADIUS_ID = 'REDACTED_NUMERIC_ID';\n\nfor (const item of items) {\n  const criteria = item.json.criteria || [];\n  const customerId = item.json.customerId;\n  const campaignId = item.json.campaignId;\n\n  for (const c of criteria) {\n    if (c.type === 'LOCATION' && c.geoTargetConstant) {\n      const id = c.geoTargetConstant.split('/')[1];\n      output.push({\n        json: {\n          geoId: id,\n          customerId,\n          campaignId\n        }\n      });\n    } else if (c.type === 'PROXIMITY') {\n      output.push({\n        json: {\n          geoId: FAKE_RADIUS_ID,\n          customerId,\n          campaignId\n        }\n      });\n    }\n  }\n}\n\nreturn output;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1408,
+        -544
+      ],
+      "id": "REDACTED",
+      "name": "Group Campaigns Remove"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=REDACTED_GOOGLEADS_ENDPOINT\n",
+        "authentication": "REDACTED_TOKEN",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "developer-token",
+              "value": "REDACTED_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "login-customer-id",
+              "value": "REDACTED_NUMERIC_ID"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"SELECT geo_target_constant.resource_name, geo_target_constant.name, geo_target_constant.canonical_name, geo_target_constant.country_code, geo_target_constant.target_type FROM geo_target_constant WHERE geo_target_constant.resource_name = 'geoTargetConstants/{{$json.geoId}}'\"\n}\n",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1616,
+        -128
+      ],
+      "id": "REDACTED",
+      "name": "GeoTarget Lookup Add",
+      "credentials": {
+        "googleAdsOAuth2Api": {
+          "id": "REDACTED",
+          "name": "Google Ads account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=REDACTED_GOOGLEADS_ENDPOINT\n",
+        "authentication": "REDACTED_TOKEN",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "developer-token",
+              "value": "REDACTED_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "login-customer-id",
+              "value": "REDACTED_NUMERIC_ID"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"query\": \"SELECT geo_target_constant.resource_name, geo_target_constant.name, geo_target_constant.canonical_name, geo_target_constant.country_code, geo_target_constant.target_type FROM geo_target_constant WHERE geo_target_constant.resource_name = 'geoTargetConstants/{{$json.geoId}}'\"\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1184,
+        -624
+      ],
+      "id": "REDACTED",
+      "name": "GeoTarget Lookup Remove",
+      "credentials": {
+        "googleAdsOAuth2Api": {
+          "id": "REDACTED",
+          "name": "Google Ads account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const criteria = item.json.criteria || [];\n\n  // Filter out LOCATION type entries\n  const filtered = criteria.filter(c => c.type !== 'LOCATION');\n\n  return {\n    json: {\n      customerId: item.json.customerId,\n      campaignId: item.json.campaignId,\n      criteria: filtered.length > 0 ? filtered : ['no radius']\n    }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -736,
+        -336
+      ],
+      "id": "REDACTED",
+      "name": "Extract Radius Locations Remove"
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  const criteria = item.json.criteria || [];\n\n  // Filter out LOCATION type entries\n  const filtered = criteria.filter(c => c.type !== 'LOCATION');\n\n  return {\n    json: {\n      customerId: item.json.customerId,\n      campaignId: item.json.campaignId,\n      criteria: filtered.length > 0 ? filtered : ['no radius']\n    }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1168,
+        160
+      ],
+      "id": "REDACTED",
+      "name": "Extract Radius Locations Add"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -512,
+        -448
+      ],
+      "id": "REDACTED",
+      "name": "Merge (Combine) — Radius + Locations Remove"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -944,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Radius + Location Merger T Merge (Combine) — Radius + Locations"
+    },
+    {
+      "parameters": {
+        "jsCode": "// --- PURPOSE ---------------------------------------------------------------\n// Match Google Ads campaign proximities (this node's input) against the\n// cities listed in the node named \"Dollar value and Paused Filter\". Outputs\n// rows from that node augmented with the matched proximity details.\n//\n// --- EXPECTED INPUTS -------------------------------------------------------\n// • This node's input: items shaped like { criteria: [ { address, radius, ... } ] }\n// • Node \"Dollar value and Paused Filter\": items shaped like { City, Province/State, ... }\n//\n// --- OUTPUT ----------------------------------------------------------------\n// • One item per matched row (from \"Dollar value and Paused Filter\") with appended proximity fields\n// • If no matches: single item with { note: 'No proximity match found...' }\n//\n// --- SAFETY ----------------------------------------------------------------\n// • Robust node reference via $items('Dollar value and Paused Filter')\n// • No writes, read-only aggregation\n// ---------------------------------------------------------------------------\n\n// ---------------- Helpers: normalization & parsing -------------------------\n\nfunction aliasNormalize(s) {\n  return String(s || '')\n    .toLowerCase()\n    .normalize('NFKD')\n    .replace(/[^\\p{L}\\p{N}\\s]/gu, ' ') // keep letters/digits/space (unicode-safe)\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\n// Map full state names and common variants to unified 2-letter forms\nconst STATE_MAP = {\n  'alabama':'al','al':'al','arizona':'az','az':'az','arkansas':'ar','ar':'ar','california':'ca','ca':'ca',\n  'colorado':'co','co':'co','connecticut':'ct','ct':'ct','delaware':'de','de':'de','florida':'fl','fl':'fl',\n  'georgia':'ga','ga':'ga','hawaii':'hi','hi':'hi','idaho':'id','id':'id','illinois':'il','il':'il',\n  'indiana':'in','in':'in','iowa':'ia','ia':'ia','kansas':'ks','ks':'ks','kentucky':'ky','ky':'ky',\n  'louisiana':'la','la':'la','maine':'me','me':'me','maryland':'md','md':'md','massachusetts':'ma','ma':'ma',\n  'michigan':'mi','mi':'mi','minnesota':'mn','mn':'mn','mississippi':'ms','ms':'ms','missouri':'mo','mo':'mo',\n  'montana':'mt','mt':'mt','nebraska':'ne','ne':'ne','nevada':'nv','nv':'nv','new hampshire':'nh','nh':'nh',\n  'new jersey':'nj','nj':'nj','new mexico':'nm','nm':'nm','new york':'ny','ny':'ny','north carolina':'nc','nc':'nc',\n  'north dakota':'nd','nd':'nd','ohio':'oh','oh':'oh','oklahoma':'ok','ok':'ok','oregon':'or','or':'or',\n  'pennsylvania':'pa','pa':'pa','rhode island':'ri','ri':'ri','south carolina':'sc','sc':'sc',\n  'south dakota':'sd','sd':'sd','tennessee':'tn','tn':'tn','texas':'tx','tx':'tx','utah':'ut','ut':'ut',\n  'vermont':'vt','vt':'vt','virginia':'va','va':'va','washington':'wa','wa':'wa','west virginia':'wv','wv':'wv',\n  'wisconsin':'wi','wi':'wi','wyoming':'wy','wy':'wy',\n  // DC variants\n  'district of columbia':'dc','dc':'dc'\n};\n\nfunction stateToAbbr(s) {\n  const t = aliasNormalize(s);\n  if (!t) return '';\n  if (/^[a-z]{2}$/.test(t)) return t;\n  return STATE_MAP[t] || '';\n}\n\n// Build a display key like \"Atlanta (GA)\" if state is known\nfunction toCityKey(city, province) {\n  const c = String(city || '').trim();\n  const abbr = stateToAbbr(province || '');\n  return abbr ? `${c} (${abbr.toUpperCase()})` : c;\n}\n\n// Split a \"City, ST/State\" string into normalized city + 2-letter state (if present)\nfunction splitCityState(s) {\n  const raw = String(s || '').trim();\n  const parts = raw.split(',').map(p => p.trim()).filter(Boolean);\n  const city = parts[0] || raw;\n  const stateRaw = parts[1] || '';\n  const cityNorm = aliasNormalize(\n    city\n      .replace(/\\b(united states|usa|u s a)\\b/ig, '')\n      .replace(/\\.\\s*/g, ' ') // \"D.C.\" -> \"D C\"\n  );\n  const stateAbbr = stateToAbbr(stateRaw);\n  return { city: cityNorm, state: stateAbbr };\n}\n\n// ---------------- Extract proximities from criteria[] ----------------------\n\nfunction extractProximities(criteriaList = []) {\n  const out = [];\n  for (const c of criteriaList) {\n    const prox = c.proximity ? c.proximity : c;\n    const addr = prox.address || c.address || {};\n    // City strings are often stored in streetAddress like \"San Diego, CA\"\n    const street = addr.streetAddress || addr.city || '';\n    const { city: pCity, state: pState } = splitCityState(street);\n\n    if (pCity) {\n      out.push({\n        pCity,                         // normalized city (e.g., \"san diego\")\n        pState,                        // two-letter state (e.g., \"ca\") or ''\n        originalCity: street,          // original string (\"San Diego, CA\")\n        resourceName: c.resourceName || prox.resourceName,\n        type: prox.type || 'PROXIMITY',\n        radius: prox.radius,\n        radiusUnits: prox.radiusUnits,\n        latitude: prox.REDACTED_TOKEN || prox.latitude || null,\n        longitude: prox.REDACTED_TOKEN || prox.longitude || null,\n        status: prox.status || c.status || null,\n        negative: prox.negative || c.negative || false\n      });\n    }\n  }\n  return out;\n}\n\n// ---------------- Collect inputs -----------------------------\n\n// This node's input: array of groups, each may contain criteria[]\nconst inputGroups = $input.all().map(i => i.json || {});\n\n// Rows from \"Dollar value and Paused Filter\"\nlet accountRows = [];\ntry {\n  accountRows = $items('Dollar value and Paused Filter').map(i => i.json || {});\n} catch (e) {\n  throw new Error('Dependency missing: node \"Dollar value and Paused Filter\" not found. Update the node reference in this Code node.');\n}\n\nif (!accountRows.length) {\n  return [{ json: { note: 'No rows from \"Dollar value and Paused Filter\". Nothing to compare.' } }];\n}\n\n// ---------------- Build proximities from all campaign groups ---------------\n\nconst proximities = [];\nfor (const group of inputGroups) {\n  const criteria = Array.isArray(group.criteria) ? group.criteria : [];\n  const list = extractProximities(criteria);\n  if (list.length) proximities.push(...list);\n}\n\nif (!proximities.length) {\n  return [{ json: { note: 'No proximities found in campaign criteria input.' } }];\n}\n\n// For quick internal dedupe\nconst proxSet = new Set(proximities.map(p => `${p.pCity}|${p.pState}`));\n\n// ---------------- Match logic (city + state-aware) -------------------------\n\nconst matched = [];\n\nfunction getTargetCityField(row) {\n  // Prefer explicit fields; fall back to array first element\n  const candidate =\n    row.City ?? row.city ?? row.address?.city ?? row.Address?.city ?? row.cities ?? row.Cities ?? '';\n  return String(Array.isArray(candidate) ? (candidate[0] || '') : candidate).trim();\n}\n\nfor (const row of accountRows) {\n  const targetCityRaw = getTargetCityField(row);           // e.g., \"Atlanta, Georgia\"\n  const { city: tCity, state: tStateFromCity } = splitCityState(targetCityRaw);\n  const province = row.Province ?? row.province ?? row.State ?? row.state ?? '';\n  const tState = stateToAbbr(province) || tStateFromCity;  // prefer explicit Province/State field\n  if (!tCity) continue;\n\n  // Exact normalized city match; state must be compatible if present on both sides\n  let found = null;\n  for (const prox of proximities) {\n    const cityMatch = prox.pCity === tCity;\n    const stateCompatible = !tState || !prox.pState || prox.pState === tState;\n    if (cityMatch && stateCompatible) { found = prox; break; }\n  }\n\n  // Fallback: if no state match, allow loose contains on city only (very similar to your original)\n  if (!found) {\n    for (const prox of proximities) {\n      if (prox.pCity.includes(tCity) || tCity.includes(prox.pCity)) { found = prox; break; }\n    }\n  }\n\n  if (found) {\n    const cityKey = toCityKey(targetCityRaw, province);\n    matched.push({\n      json: {\n        ...row,\n        cityKey,\n        matchedCity: found.originalCity,\n        resourceName: found.resourceName,\n        proximityType: found.type,\n        radius: found.radius,\n        radiusUnits: found.radiusUnits,\n        latitude: found.latitude,\n        longitude: found.longitude,\n        proximityStatus: found.status,\n        negative: found.negative\n      }\n    });\n  }\n}\n\n// ---------------- Output ----------------------------------------------------\n\nif (matched.length) {\n  return matched;\n}\n\nreturn [{ json: { note: 'No proximity match found for any Dollar Value and Paused Filter city.' } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -288,
+        -448
+      ],
+      "id": "REDACTED",
+      "name": "Flatten Criteria Remove"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * Flatten campaign geo criteria without filtering.\n * Input: items[].json with { campaignId, customerId, criteria: [...] }\n * Output: one item per criterion (no eliminations).\n */\n\n// helper: convert micro degrees → degrees\nconst microToDeg = v => (typeof v === 'number' ? v / 1e6 : null);\n\nconst out = [];\n\nfor (const it of items) {\n  const j = it?.json || {};\n  const campaignId = j.campaignId ?? null;\n  const customerId = j.customerId ?? null;\n\n  const criteria = Array.isArray(j.criteria) ? j.criteria : [];\n\n  if (criteria.length === 0) {\n    // Emit a placeholder row so nothing is lost\n    out.push({\n      json: {\n        campaignId,\n        customerId,\n        hasCriteria: false,\n        note: \"No criteria on this campaign item.\",\n      }\n    });\n    continue;\n  }\n\n  for (let idx = 0; idx < criteria.length; idx++) {\n    const c = criteria[idx] || {};\n    const addr = c.address || {};\n\n    out.push({\n      json: {\n        // campaign context\n        campaignId,\n        customerId,\n        hasCriteria: true,\n        criterionIndex: idx,\n\n        // core fields\n        resourceName: c.resourceName ?? \"\",\n        type: c.type ?? \"\",\n        status: c.status ?? \"\",\n        negative: !!c.negative,\n\n        // proximity specifics\n        radius: c.radius ?? null,\n        radiusUnits: c.radiusUnits ?? null,\n\n        // keep raw address in case you need it downstream\n        addressRaw: addr\n      }\n    });\n  }\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Flatten Criteria Add"
+    },
+    {
+      "parameters": {
+        "url": "=https://maps.googleapis.com/maps/api/geocode/json?address={{ $json.formatted }}%20States&key=REDACTED_MAPS_KEY",
+        "authentication": "REDACTED_TOKEN",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -48,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "SearchStream (Locations)",
+      "credentials": {
+        "googleAdsOAuth2Api": {
+          "id": "REDACTED",
+          "name": "Google Ads account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "authentication": "REDACTED_TOKEN",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "developer-token",
+              "value": "REDACTED_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "login-customer-id",
+              "value": "REDACTED_NUMERIC_ID"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        624,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Mutate Campaign Criteria Add",
+      "credentials": {
+        "googleAdsOAuth2Api": {
+          "id": "REDACTED",
+          "name": "Google Ads account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---- helpers -------------------------------------------------\nconst norm = v => String(v ?? '')\n  .toLowerCase()\n  .normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '')\n  .replace(/\\s+/g, ' ')\n  .trim();\n\n// first non-empty value from a list of keys\nconst firstVal = (obj, keys) => {\n  for (const k of keys) {\n    const v = obj?.[k];\n    if (v !== undefined && v !== null && String(v).trim() !== '') return v;\n  }\n  return undefined;\n};\n\n// parse an ID out of strings/numbers; returns string or ''\nconst parseId = v => {\n  if (v === undefined || v === null) return '';\n  const digits = String(v).match(/\\d+/g)?.join('') ?? '';\n  return digits;\n};\n\n// ---- collect rows --------------------------------------------\nconst rows = $input.all().map(i => i.json ?? {});\n\n// Normalize/resolve IDs up front so counting + output use the same values\nconst resolved = rows.map(r => {\n  const accountId = parseId(firstVal(r, ['Account', 'accountId', 'customerId', 'googleAccountId']));\n  const campaignId = parseId(firstVal(r, ['Campaign', 'campaignId', 'googleCampaignId', 'campaign']));\n  const cityKey = norm(firstVal(r, ['cities', 'city', 'serviceLocation', 'REDACTED_TOKEN']));\n  return { raw: r, accountId, campaignId, cityKey };\n});\n\n// ---- count unique cities (only) ----\nconst cityCount = new Map();\nfor (const row of resolved) {\n  if (row.cityKey) cityCount.set(row.cityKey, (cityCount.get(row.cityKey) || 0) + 1);\n}\n\n// ---- filter + emit, preserving IDs ---------------------------\nconst out = [];\nfor (const row of resolved) {\n  const isCityUnique = row.cityKey && cityCount.get(row.cityKey) === 1;\n\n  if (isCityUnique) {\n    out.push({\n      json: {\n        ...row.raw,\n        Account: row.accountId || null,\n        Campaign: row.campaignId || null,\n        accountId: row.accountId || null,\n        campaignId: row.campaignId || null,\n        _cityKey: row.cityKey // optional for debugging\n      }\n    });\n  }\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2304,
+        -448
+      ],
+      "id": "REDACTED",
+      "name": "Solo Location Filter"
+    },
+    {
+      "parameters": {
+        "jsCode": "// --- Config ---\nconst THRESHOLD = 50; // dollars\n\n// --- Helpers ---\nconst parseBalance = (v) => {\n  if (typeof v === 'number') return v;\n  if (v == null) return NaN;\n  const n = Number(String(v).replace(/[^0-9.-]/g, '')); // strip $, commas, spaces\n  return Number.isFinite(n) ? n : NaN;\n};\n\nconst isActive = (v) => String(v ?? '').trim().toLowerCase() === 'active';\n\n// --- Logic ---\nconst shouldKeep = (row) => {\n  const bal = parseBalance(row.balance);\n  const lowBalance = Number.isFinite(bal) && bal <= THRESHOLD;\n\n  const metaActive = isActive(row.metaAdsState);\n  const googleActive = isActive(row.googleAdsState);\n  const bothInactive = !metaActive && !googleActive;\n\n  return lowBalance || bothInactive;\n};\n\n// --- Main ---\nconst items = $input.all();\n\n// Case 1: single array item\nif (items.length === 1 && Array.isArray(items[0].json)) {\n  return items[0].json.filter(shouldKeep).map(r => ({ json: r }));\n}\n\n// Case 2: normal one-row-per-item input\nconst out = [];\nfor (const it of items) {\n  const row = it.json || {};\n  if (shouldKeep(row)) out.push({ json: row });\n}\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2080,
+        -448
+      ],
+      "id": "REDACTED",
+      "name": "Dollar value and Paused Filter"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node: filter items to only those with a numeric Campaign ID (supports new & legacy field names)\n\nconst items = $input.all();\n\n// Helper: try to coerce to number; return NaN if not a valid finite number\nfunction toNumberMaybe(v) {\n  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;\n  if (typeof v === 'string') {\n    const t = v.trim();\n    if (t === '') return NaN;\n    const n = Number(t);\n    return Number.isFinite(n) ? n : NaN;\n  }\n  return NaN;\n}\n\n// Helper: pull the first defined field from a list of aliases\nfunction firstDefined(obj, keys) {\n  for (const k of keys) {\n    if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') {\n      return obj[k];\n    }\n  }\n  return undefined;\n}\n\n// Field alias sets (prefer exact spreadsheet columns with spaces)\nconst CAMPAIGN_ID_KEYS = ['Campaign ID', 'Campaign', 'campaignId', 'CampaignId', 'campaign_id'];\n// If you ever need Account ID in the future, it's here and ready:\n// const ACCOUNT_ID_KEYS  = ['Account ID', 'Account', 'accountId', 'AccountId', 'account_id'];\n\nconst out = [];\nfor (const it of items) {\n  const j = it.json ?? {};\n\n  const campaignIdRaw = firstDefined(j, CAMPAIGN_ID_KEYS);\n  const campaignIdNum = toNumberMaybe(campaignIdRaw);\n\n  if (Number.isFinite(campaignIdNum)) {\n    // Pass the full original row unchanged\n    out.push(it);\n  }\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2672,
+        -208
+      ],
+      "id": "REDACTED",
+      "name": "Campaign ID FIlter"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * Goal:\n *  - OUTPUT rows from \"Account Filter Add\"\n *  - Keep only those rows whose `cities` do NOT match ANY incoming `addressRaw.streetAddress`.\n *\n * Inputs:\n *  - This Code node receives incoming items with `addressRaw.streetAddress`.\n *  - It also reads rows from the node \"Account Filter Add\" (which contains `cities`).\n */\n\nconst incoming = $input.all().map(i => i.json || {});\nconst accountItems = ($items('Account Filter Add') || []).map(i => i.json || {});\n\n// ---------- helpers ----------\nconst STATE_ABBR = {\n  \"alabama\":\"AL\",\"alaska\":\"AK\",\"arizona\":\"AZ\",\"arkansas\":\"AR\",\"california\":\"CA\",\"colorado\":\"CO\",\n  \"connecticut\":\"CT\",\"delaware\":\"DE\",\"district of columbia\":\"DC\",\"washington dc\":\"DC\",\"dc\":\"DC\",\n  \"florida\":\"FL\",\"georgia\":\"GA\",\"hawaii\":\"HI\",\"idaho\":\"ID\",\"illinois\":\"IL\",\"indiana\":\"IN\",\"iowa\":\"IA\",\n  \"kansas\":\"KS\",\"kentucky\":\"KY\",\"louisiana\":\"LA\",\"maine\":\"ME\",\"maryland\":\"MD\",\"massachusetts\":\"MA\",\n  \"michigan\":\"MI\",\"minnesota\":\"MN\",\"mississippi\":\"MS\",\"missouri\":\"MO\",\"montana\":\"MT\",\"nebraska\":\"NE\",\n  \"nevada\":\"NV\",\"new hampshire\":\"NH\",\"new jersey\":\"NJ\",\"new mexico\":\"NM\",\"new york\":\"NY\",\n  \"north carolina\":\"NC\",\"north dakota\":\"ND\",\"ohio\":\"OH\",\"oklahoma\":\"OK\",\"oregon\":\"OR\",\n  \"pennsylvania\":\"PA\",\"rhode island\":\"RI\",\"south carolina\":\"SC\",\"south dakota\":\"SD\",\"tennessee\":\"TN\",\n  \"texas\":\"TX\",\"utah\":\"UT\",\"vermont\":\"VT\",\"virginia\":\"VA\",\"washington\":\"WA\",\"west virginia\":\"WV\",\n  \"wisconsin\":\"WI\",\"wyoming\":\"WY\"\n};\n\nconst norm = (s) => String(s ?? '')\n  .toLowerCase()\n  .normalize('NFKD')\n  .replace(/[^\\p{L}\\p{N}\\s.]/gu, ' ') // keep dots for \"D.C.\"\n  .replace(/\\s+/g, ' ')\n  .trim();\n\nfunction stateToAbbr(s) {\n  if (!s) return '';\n  const t = norm(s);\n  if (/^[a-z]{2}$/.test(t)) return t.toUpperCase(); // already abbr\n  return (STATE_ABBR[t] || '').toUpperCase();\n}\n\nfunction parseCityState(input) {\n  if (!input) return { cityNorm: '', stateAbbr: '' };\n  const raw = String(input).trim();\n\n  const parts = raw.split(',').map(s => s.trim()).filter(Boolean);\n  let city = '';\n  let state = '';\n\n  if (parts.length >= 2) {\n    city = parts[0];\n    state = parts[1];\n  } else if (parts.length === 1) {\n    // Try \"City ST\" format\n    const tokens = parts[0].split(/\\s+/);\n    if (tokens.length >= 2 && tokens[tokens.length - 1].length <= 3) {\n      state = tokens.pop();\n      city = tokens.join(' ');\n    } else {\n      city = parts[0];\n    }\n  }\n\n  let cityNorm = norm(city)\n    .replace(/\\b(d\\.?\\s*c\\.?)\\b/g, 'dc')         // map \"D.C.\" -> \"dc\"\n    .replace(/\\bwashington dc\\b/g, 'washington'); // treat \"Washington DC\" as city \"washington\"\n\n  const stateAbbr = stateToAbbr(state);\n  return { cityNorm, stateAbbr };\n}\n\n// ---------- build match set from incoming addressRaw ----------\nconst REDACTED_TOKEN = new Set();          // e.g., \"atlanta\"\nconst REDACTED_TOKEN = new Set();         // e.g., \"atlanta||GA\"\n\nfor (const it of incoming) {\n  const street = it.addressRaw?.streetAddress || it.addressRaw?.Address || it.addressRaw || '';\n  const { cityNorm, stateAbbr } = parseCityState(street);\n  if (!cityNorm) continue;\n  REDACTED_TOKEN.add(cityNorm);\n  if (stateAbbr) REDACTED_TOKEN.add(`${cityNorm}||${stateAbbr}`);\n}\n\n// ---------- filter Account Filter Add rows ----------\nconst out = [];\n\nfor (const row of accountItems) {\n  // cities can be a string or array; we only need the first non-empty string\n  let citiesField = row.cities;\n  if (Array.isArray(citiesField)) {\n    const firstStr = citiesField.map(v => {\n      if (typeof v === 'string') return v;\n      if (v && typeof v === 'object') return v.LocationName || v.City || '';\n      return '';\n    }).find(v => String(v || '').trim() !== '');\n    citiesField = firstStr || '';\n  }\n\n  const { cityNorm, stateAbbr } = parseCityState(citiesField);\n\n  // Determine if this account row matches any incoming address\n  let matched = false;\n  if (cityNorm) {\n    // If both sides have state, require city+state match.\n    // If account row lacks state, city match alone will count as a match.\n    const keyCity = cityNorm;\n    const keyCityState = `${cityNorm}||${stateAbbr}`;\n\n    if (stateAbbr) {\n      matched = REDACTED_TOKEN.has(keyCityState) || REDACTED_TOKEN.has(keyCity);\n    } else {\n      matched = REDACTED_TOKEN.has(keyCity);\n    }\n  }\n\n  // We keep ONLY non-matching account rows\n  if (!matched) {\n    out.push({\n      json: {\n        ...row,\n        _filteredReason: 'No incoming addressRaw matched this cities value',\n      }\n    });\n  }\n}\n\nreturn out.length ? out : [{ json: { note: 'All Account Filter Add rows matched at least one incoming addressRaw' } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Places to be added1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get all input items\nconst items = $input.all();\n\nconst out = items.map(item => {\n  const cityVal = item.json.cities || '';\n\n  // Normalize: remove spaces around commas, trim, and ensure consistent formatting\n  let formatted = String(cityVal)\n    .trim()\n    .replace(/\\s*,\\s*/g, ','); // remove spaces around commas\n\n  // Append \",United States\" if it's not already there\n  if (!/united\\s*states/i.test(formatted)) {\n    formatted = formatted + ',United States';\n  }\n\n  return {\n    json: {\n      ...item.json,\n      original: cityVal,\n      formatted\n    }\n  };\n});\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Add Canonical Name"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst acn = ($items('Add Canonical Name')[0]?.json) || {};\nconst accountId  = acn.Account || 'REDACTED_NUMERIC_ID';\nconst campaignId = acn.Campaign || 'REDACTED_NUMERIC_ID';\n\nconst ops = [];\n\nfor (const it of items) {\n  const j = it.json || {};\n  if (j.REDACTED_TOKEN == null || j.REDACTED_TOKEN == null) continue;\n\n  // Use per-item radius if available; else fallback to ACN.radiusMiles; else 25\n  const radiusMiles = Number(j.radiusMiles ?? acn.radiusMiles) || 25;\n\n  ops.push({\n    create: {\n      campaign: `customers/${accountId}/campaigns/${campaignId}`,\n      status: \"ENABLED\",\n      proximity: {\n        geoPoint: {\n          REDACTED_TOKEN: Number(j.REDACTED_TOKEN),\n          REDACTED_TOKEN: Number(j.REDACTED_TOKEN),\n        },\n        address: {\n          cityName: j.city || \"\",\n          provinceCode: j.state || \"\",\n          countryCode: j.country || \"US\",\n        },\n        radius: radiusMiles,\n        radiusUnits: \"MILES\",\n      }\n    }\n  });\n}\n\nreturn [{\n  json: {\n    url: `REDACTED_GOOGLEADS_ENDPOINT\n    body: { operations: ops }\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Create JSON"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get all geocode responses from the previous node\nconst items = $input.all(); // one item per place/city\n\n// Get parallel rows from \"Add Canonical Name\" (to pull Campaign/Account/Radius)\nconst acnItems = ($items('Add Canonical Name') || []).map(i => i.json || {});\n\nconst out = [];\n\nfor (let i = 0; i < items.length; i++) {\n  const cur = items[i].json || {};\n  const acn = acnItems[i] || acnItems[0] || {}; // index-align; fallback to first if missing\n\n  // Default payload if geocode had no results\n  if (!cur.results || !cur.results.length) {\n    out.push({\n      json: {\n        error: \"No results found in Geocoding response.\",\n        Campaign: acn.Campaign ?? acn.campaign ?? null,\n        Account: acn.Account ?? acn.account ?? null,\n        radiusMiles: acn.radiusMiles != null ? Number(acn.radiusMiles) : null,\n      }\n    });\n    continue;\n  }\n\n  const result = cur.results[0];\n\n  const formattedAddress = result.formatted_address || \"\";\n  const location = result.geometry?.location || {};\n\n  const latitude = Number(location.lat) || 0;\n  const longitude = Number(location.lng) || 0;\n\n  const REDACTED_TOKEN = Math.round(latitude * 1_000_000);\n  const REDACTED_TOKEN = Math.round(longitude * 1_000_000);\n\n  // City / State / Country from address_components\n  let city = \"\";\n  let state = \"\";\n  let country = \"\";\n  (result.address_components || []).forEach(c => {\n    const types = c.types || [];\n    if (types.includes(\"locality\")) city = c.long_name || city;\n    if (types.includes(\"administrative_area_level_1\")) state = c.short_name || state;\n    if (types.includes(\"country\")) country = c.short_name || country;\n  });\n\n  const Campaign = acn.Campaign ?? acn.campaign ?? null;\n  const Account = acn.Account ?? acn.account ?? null;\n  const radiusMiles = acn.radiusMiles != null ? Number(acn.radiusMiles) : null;\n\n  out.push({\n    json: {\n      formattedAddress,\n      city,\n      state,\n      country,\n      REDACTED_TOKEN,\n      REDACTED_TOKEN,\n      Campaign,\n      Account,\n      radiusMiles\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        48
+      ],
+      "id": "REDACTED",
+      "name": "Prep JSON Variables"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=REDACTED_GOOGLEADS_ENDPOINT\n",
+        "authentication": "REDACTED_TOKEN",
+        "nodeCredentialType": "googleAdsOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "developer-token",
+              "value": "REDACTED_TOKEN"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "login-customer-id",
+              "value": "REDACTED_NUMERIC_ID"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    \"operations\": [\n      ...new Set($input.all().map(i => i.json.resourceName))\n    ]\n    .filter(Boolean)\n    .map(rn => ({ \"remove\": rn })),\n    \"partialFailure\": true,\n    \"responseContentType\": \"MUTABLE_RESOURCE\"\n  }\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        160,
+        -448
+      ],
+      "id": "REDACTED",
+      "name": "Mutate Campaign Criteria Remove1",
+      "credentials": {
+        "googleAdsOAuth2Api": {
+          "id": "REDACTED",
+          "name": "Google Ads account 2"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Merge (Append)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Service–City Matrix Merger": {
+      "main": [
+        [
+          {
+            "node": "Campaign ID FIlter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Null + Location Merger T": {
+      "main": [
+        [
+          {
+            "node": "Canonical Name Locations T",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Canonical Name Locations T": {
+      "main": [
+        [
+          {
+            "node": "Radius + Location Merger T Merge (Combine) — Radius + Locations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marketing CRM Puller": {
+      "main": [
+        [
+          {
+            "node": "Filter Active Businesses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge (Append)": {
+      "main": [
+        [
+          {
+            "node": "Service–City Matrix Merger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets • Read [LP Key list]",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets • Read [LP Key list]": {
+      "main": [
+        [
+          {
+            "node": "Marketing CRM Puller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Null + Locations": {
+      "main": [
+        [
+          {
+            "node": "Canonicalize Location Names",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Canonicalize Location Names": {
+      "main": [
+        [
+          {
+            "node": "Merge (Combine) — Radius + Locations Remove",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Active Businesses": {
+      "main": [
+        [
+          {
+            "node": "Merge (Append)",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "IF • note notContains “No proximity match found…”": {
+      "main": [
+        [
+          {
+            "node": "Mutate Campaign Criteria Remove1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Account Filter Add": {
+      "main": [
+        [
+          {
+            "node": "Location Puller Add",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Location Puller Remove": {
+      "main": [
+        [
+          {
+            "node": "Extract Location Variables Remove",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Location Puller Add": {
+      "main": [
+        [
+          {
+            "node": "Extract Location Variables Add",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Location Variables Add": {
+      "main": [
+        [
+          {
+            "node": "Grouped Campaigns Add",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Extract Radius Locations Add",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Location Variables Remove": {
+      "main": [
+        [
+          {
+            "node": "Group Campaigns Remove",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Extract Radius Locations Remove",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Grouped Campaigns Add": {
+      "main": [
+        [
+          {
+            "node": "GeoTarget Lookup Add",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Null + Location Merger T",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Group Campaigns Remove": {
+      "main": [
+        [
+          {
+            "node": "GeoTarget Lookup Remove",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Null + Locations",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "GeoTarget Lookup Add": {
+      "main": [
+        [
+          {
+            "node": "Null + Location Merger T",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GeoTarget Lookup Remove": {
+      "main": [
+        [
+          {
+            "node": "Null + Locations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Radius Locations Remove": {
+      "main": [
+        [
+          {
+            "node": "Merge (Combine) — Radius + Locations Remove",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Extract Radius Locations Add": {
+      "main": [
+        [
+          {
+            "node": "Radius + Location Merger T Merge (Combine) — Radius + Locations",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge (Combine) — Radius + Locations Remove": {
+      "main": [
+        [
+          {
+            "node": "Flatten Criteria Remove",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Radius + Location Merger T Merge (Combine) — Radius + Locations": {
+      "main": [
+        [
+          {
+            "node": "Flatten Criteria Add",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten Criteria Remove": {
+      "main": [
+        [
+          {
+            "node": "IF • note notContains “No proximity match found…”",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten Criteria Add": {
+      "main": [
+        [
+          {
+            "node": "Places to be added1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SearchStream (Locations)": {
+      "main": [
+        [
+          {
+            "node": "Prep JSON Variables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Solo Location Filter": {
+      "main": [
+        [
+          {
+            "node": "Dollar value and Paused Filter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dollar value and Paused Filter": {
+      "main": [
+        [
+          {
+            "node": "Location Puller Remove",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Campaign ID FIlter": {
+      "main": [
+        [
+          {
+            "node": "Solo Location Filter",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Account Filter Add",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Places to be added1": {
+      "main": [
+        [
+          {
+            "node": "Add Canonical Name",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Canonical Name": {
+      "main": [
+        [
+          {
+            "node": "SearchStream (Locations)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create JSON": {
+      "main": [
+        [
+          {
+            "node": "Mutate Campaign Criteria Add",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep JSON Variables": {
+      "main": [
+        [
+          {
+            "node": "Create JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "REDACTED",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "REDACTED"
+  },
+  "id": "REDACTED",
+  "tags": []
+}
